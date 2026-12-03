@@ -269,7 +269,7 @@ use iceoryx2_bb_posix::file::AccessMode;
 
 use crate::config;
 use crate::constants::MAX_TYPE_NAME_LENGTH;
-use crate::identifiers::{UniqueNodeId, UniquePortId};
+use crate::identifiers::UniqueNodeId;
 use crate::node::{NodeListFailure, NodeState, SharedNode};
 use crate::service::config_scheme::{dynamic_config_storage_config, port_tag_config};
 use crate::service::dynamic_config::DynamicConfig;
@@ -792,7 +792,7 @@ pub mod internal {
                     UniquePortId::Writer(ref _id) => {}
                 };
 
-                if let Err(e) = remove_port_tag::<S>(node_id, &port_id, config) {
+                if let Err(e) = remove_port_tag::<S>(node_id, port_id.value(), config) {
                     debug!(from origin,  "Failed to remove the port tag for port {:?}. [{e:?}]", port_id);
                     return PortCleanupAction::SkipPort;
                 }
@@ -1208,7 +1208,7 @@ pub(crate) fn remove_service_tag<S: Service>(
 
 pub(crate) fn remove_port_tag<S: Service>(
     node_id: &UniqueNodeId,
-    port_id: &UniquePortId,
+    port_id: u128,
     config: &config::Config,
 ) -> Result<(), PortRemoveTagError> {
     let origin = format!(
@@ -1217,7 +1217,7 @@ pub(crate) fn remove_port_tag<S: Service>(
         node_id,
         port_id
     );
-    let name = FileName::new(port_id.value().to_string().as_bytes())
+    let name = FileName::new(port_id.to_string().as_bytes())
         .expect("A number is always a valid file name.");
 
     match unsafe {

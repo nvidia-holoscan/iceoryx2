@@ -21,7 +21,9 @@ use iceoryx2_cal::zero_copy_connection::{ZeroCopyConnection, ZeroCopyPortRemoveE
 use iceoryx2_log::fail;
 
 use crate::config;
+use crate::identifiers::UniqueNodeId;
 use crate::service;
+use crate::service::{PortRemoveTagError, remove_port_tag};
 use crate::service::config_scheme::{data_segment_config, resizable_data_segment_config};
 use crate::service::naming_scheme::data_segment_name;
 
@@ -188,6 +190,7 @@ pub(crate) unsafe fn remove_receiver_port_from_all_connections<Service: service:
 }
 
 pub(crate) unsafe fn remove_stale_port_resources<Service: service::Service>(
+    node_id: &UniqueNodeId,
     port_id: u128,
     config: &config::Config,
 ) -> Result<(), RemoveStalePortResourcesError> {
@@ -231,5 +234,15 @@ pub(crate) unsafe fn remove_stale_port_resources<Service: service::Service>(
         }
     }
 
-    Ok(())
+    match remove_port_tag::<Service>(node_id, port_id, config) {
+        Ok(()) | Err(PortRemoveTagError::AlreadyRemoved) => Ok(()),
+        Err(PortRemoveTagError::InsufficientPermissions) => {
+            fail!(from origin, with RemoveStalePortResourcesError::InsufficientPermissions,
+                "{msg} due to insufficient permissions to remove the port tag.");
+        }
+        Err(PortRemoveTagError::InternalError) => {
+            fail!(from origin, with RemoveStalePortResourcesError::InternalError,
+                "{msg} due to an internal error while removing the port tag.");
+        }
+    }
 }

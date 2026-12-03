@@ -689,7 +689,7 @@ impl<Service: service::Service> DeadNodeView<Service> {
         // remove the port tags last, after the ports have been removed from the service;
         // now, everything not belonging to a service can be removed
         match Node::<Service>::port_tags(config, self.id(), |port_id| {
-            match unsafe { remove_stale_port_resources::<Service>(port_id, config) } {
+            match unsafe { remove_stale_port_resources::<Service>(self.id(), port_id, config) } {
                 Ok(()) => CallbackProgression::Continue,
                 Err(RemoveStalePortResourcesError::InsufficientPermissions) => {
                     cleanup_failure = Err(NodeCleanupFailure::InsufficientPermissions);
@@ -1633,5 +1633,55 @@ impl NodeBuilder {
                     "{msg} due to an unknown failure while creating the node details file {:?}.", e);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iceoryx2_bb_container::semantic_string::SemanticString;
+    use iceoryx2_bb_posix::unique_system_id::UniqueSystemId;
+    use iceoryx2_bb_system_types::{file_name::FileName, path::Path};
+
+    use super::{Abandonable, Config, Node, NodeBuilder, StaticStorage};
+    use crate::service::ipc;
+
+    #[test]
+    fn cleanup_removes_an_orphan_port_tag_and_its_node_directory() {
+        let id = UniqueSystemId::new().unwrap().value();
+        let prefix = format!("orphan_{id}_");
+        let root = std::env::temp_dir().join(&prefix);
+        std::fs::create_dir(&root).unwrap();
+
+        let mut config = Config::default();
+        config
+            .global
+            .set_root_path(&Path::new(root.to_str().unwrap().as_bytes()).unwrap());
+        config.global.prefix = FileName::new(prefix.as_bytes()).unwrap();
+        config.global.node.cleanup_dead_nodes_on_creation = false;
+        config.global.node.cleanup_dead_nodes_on_destruction = false;
+
+        let node = NodeBuilder::new()
+            .config(&config)
+            .create::<ipc::Service>()
+            .unwrap();
+        let details = root.join("nodes").join(node.id().as_file_name().to_string());
+        let port_id = UniqueSystemId::new().unwrap().value();
+        let tag = node
+            .shared
+            .create_port_tag("orphan port test", "failed to create port tag", port_id)
+            .unwrap();
+        tag.release_ownership();
+        drop(tag);
+        let tag_file = details.join(format!("{prefix}{port_id}.port_tag"));
+        assert!(tag_file.is_file());
+
+        node.abandon();
+        let cleanup = Node::<ipc::Service>::try_cleanup_dead_nodes(&config);
+        assert!(!tag_file.exists(), "orphan tag remains at {tag_file:?}");
+        assert!(!details.exists(), "node details remain at {details:?}");
+        assert_eq!(cleanup.cleanups, 1);
+        assert_eq!(cleanup.failed_cleanups, 0);
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
