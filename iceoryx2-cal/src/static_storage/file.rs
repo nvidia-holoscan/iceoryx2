@@ -462,6 +462,14 @@ impl crate::static_storage::StaticStorageBuilder<Storage> for Builder {
             when file.metadata(), with StaticStorageOpenError::Read,
             "{} due to a failure while reading the files metadata.", msg);
 
+            #[cfg(unix)]
+            if metadata.number_of_links() == 0 {
+                fail!(from origin,
+                    with StaticStorageOpenError::InitializationNotYetFinalized,
+                    "{} because the static storage was removed after opening the file, try again.",
+                    msg);
+            }
+
             if metadata.permission() != FINAL_PERMISSIONS {
                 if elapsed_time > timeout {
                     fail!(from origin,
