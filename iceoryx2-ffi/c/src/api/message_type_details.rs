@@ -15,13 +15,14 @@ use core::ffi::c_char;
 use iceoryx2::service::static_config::message_type_details::*;
 use iceoryx2_bb_container::string::*;
 
-use crate::{IOX2_TYPE_NAME_LENGTH, iox2_type_variant_e};
+use crate::{IOX2_TYPE_NAME_STORAGE_LENGTH, iox2_type_variant_e};
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct iox2_type_detail_t {
     pub variant: iox2_type_variant_e,
-    pub type_name: [c_char; IOX2_TYPE_NAME_LENGTH],
+    /// Maximum-length type names retain all their bytes and a trailing NUL.
+    pub type_name: [c_char; IOX2_TYPE_NAME_STORAGE_LENGTH],
     pub size: usize,
     pub alignment: usize,
 }

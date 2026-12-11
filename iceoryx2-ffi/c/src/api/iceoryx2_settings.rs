@@ -18,6 +18,10 @@ pub const IOX2_PORT_NAME_LENGTH: usize = 64;
 pub const IOX2_SERVICE_NAME_LENGTH: usize = 255;
 pub const IOX2_SERVICE_HASH_LENGTH: usize = 64;
 pub const IOX2_TYPE_NAME_LENGTH: usize = 256;
+
+/// Space for a full type name and its terminating NUL in the C ABI.
+pub const IOX2_TYPE_NAME_STORAGE_LENGTH: usize = 257;
+const _: () = assert!(IOX2_TYPE_NAME_STORAGE_LENGTH == IOX2_TYPE_NAME_LENGTH + 1);
 pub const IOX2_MAX_BLACKBOARD_KEY_SIZE: usize = 64;
 pub const IOX2_MAX_BLACKBOARD_KEY_ALIGNMENT: usize = 8;
 

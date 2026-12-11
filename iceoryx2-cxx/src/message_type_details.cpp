@@ -27,8 +27,7 @@ TypeDetail::TypeDetail(TypeVariant variant, const char* type_name, size_t size, 
     m_value.size = size;
     m_value.alignment = alignment;
 
-    m_value.type_name[IOX2_TYPE_NAME_LENGTH - 1] = '\0';
-    std::strncpy(&m_value.type_name[0], type_name, IOX2_TYPE_NAME_LENGTH - 1);
+    std::strncpy(&m_value.type_name[0], type_name, IOX2_TYPE_NAME_LENGTH);
 }
 
 auto TypeDetail::variant() const -> TypeVariant {
