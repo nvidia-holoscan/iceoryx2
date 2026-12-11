@@ -717,7 +717,11 @@ impl<Service: service::Service> DeadNodeView<Service> {
             }
         }
 
-        cleanup_failure?;
+        if let Err(error) = cleanup_failure {
+            // A later scan needs the monitor to retry failed port cleanup.
+            cleaner.relinquish();
+            return Err(error);
+        }
 
         match remove_node::<Service>(*self.id(), config) {
             Ok(_) => {
@@ -1697,5 +1701,149 @@ impl NodeBuilder {
                     "{msg} due to an unknown failure while creating the node details file {:?}.", e);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use iceoryx2_bb_container::semantic_string::SemanticString;
+    use iceoryx2_bb_elementary::CallbackProgression;
+    use iceoryx2_bb_posix::unique_system_id::UniqueSystemId;
+    use iceoryx2_bb_system_types::{file_name::FileName, path::Path};
+
+    use super::{Abandonable, Config, Node, NodeBuilder, StaticStorage};
+    use crate::identifiers::UniqueNodeId;
+    use crate::service::ipc;
+
+    static CLEANUP_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct OrphanPort {
+        config: Config,
+        root: PathBuf,
+        details: PathBuf,
+        tag_file: PathBuf,
+        node_id: UniqueNodeId,
+        port_id: u128,
+    }
+
+    fn abandon_orphan_port() -> OrphanPort {
+        let id = UniqueSystemId::new().unwrap().value();
+        let prefix = format!("orphan_{id}_");
+        let root = std::env::temp_dir().join(&prefix);
+        std::fs::create_dir(&root).unwrap();
+
+        let mut config = Config::default();
+        config
+            .global
+            .set_root_path(&Path::new(root.to_str().unwrap().as_bytes()).unwrap());
+        config.global.prefix = FileName::new(prefix.as_bytes()).unwrap();
+        config.global.node.cleanup_dead_nodes_on_creation = false;
+        config.global.node.cleanup_dead_nodes_on_destruction = false;
+
+        let node = NodeBuilder::new()
+            .config(&config)
+            .create::<ipc::Service>()
+            .unwrap();
+        let node_id = *node.id();
+        let details = root.join("nodes").join(node_id.as_file_name().to_string());
+        let port_id = UniqueSystemId::new().unwrap().value();
+        let tag = node
+            .shared
+            .create_port_tag("orphan port test", "failed to create port tag", port_id)
+            .unwrap();
+        tag.release_ownership();
+        drop(tag);
+        let tag_file = details.join(format!("{prefix}{port_id}.port_tag"));
+        assert!(tag_file.is_file());
+
+        node.abandon();
+        OrphanPort {
+            config,
+            root,
+            details,
+            tag_file,
+            node_id,
+            port_id,
+        }
+    }
+
+    fn scan_orphan_ports(config: &Config) -> super::CleanupState {
+        NodeBuilder::new()
+            .config(config)
+            .create::<ipc::Service>()
+            .unwrap()
+            .try_cleanup_dead_nodes()
+    }
+
+    fn assert_orphan_port_is_removed(orphan: OrphanPort) {
+        let cleanup = scan_orphan_ports(&orphan.config);
+        assert_eq!(cleanup.cleanups, 1);
+        assert_eq!(cleanup.failed_cleanups, 0);
+        assert!(!orphan.tag_file.exists());
+        assert!(!orphan.details.exists());
+
+        std::fs::remove_dir_all(orphan.root).unwrap();
+    }
+
+    #[test]
+    fn cleanup_removes_an_orphan_port_tag_and_its_node_directory() {
+        let _guard = CLEANUP_TEST_LOCK.lock().unwrap();
+        assert_orphan_port_is_removed(abandon_orphan_port());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn cleanup_retries_an_orphan_port_tag_after_deletion_fails() {
+        let _guard = CLEANUP_TEST_LOCK.lock().unwrap();
+        #[cfg(unix)]
+        {
+            use iceoryx2_bb_posix::user::User;
+
+            // Root can delete the tag despite the test directory's permissions.
+            if User::from_self().unwrap().uid().value() == 0 {
+                return;
+            }
+        }
+
+        let orphan = abandon_orphan_port();
+
+        #[cfg(unix)]
+        let failed = {
+            use std::os::unix::fs::PermissionsExt;
+
+            let original = std::fs::metadata(&orphan.details).unwrap().permissions();
+            std::fs::set_permissions(&orphan.details, std::fs::Permissions::from_mode(0o500))
+                .unwrap();
+            let failed = scan_orphan_ports(&orphan.config);
+            std::fs::set_permissions(&orphan.details, original).unwrap();
+            failed
+        };
+        #[cfg(windows)]
+        let failed = {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            // Allow reads and writes while denying deletion until this handle closes.
+            const SHARE_READ_AND_WRITE: u32 = 0x3;
+            let _tag = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ_AND_WRITE)
+                .open(&orphan.tag_file)
+                .unwrap();
+            scan_orphan_ports(&orphan.config)
+        };
+
+        assert_eq!(failed.cleanups, 0);
+        assert_eq!(failed.failed_cleanups, 1);
+        let mut tags = Vec::new();
+        Node::<ipc::Service>::port_tags(&orphan.config, &orphan.node_id, |port_id| {
+            tags.push(port_id);
+            CallbackProgression::Continue
+        })
+        .unwrap();
+        assert_eq!(tags, [orphan.port_id]);
+        assert_orphan_port_is_removed(orphan);
     }
 }

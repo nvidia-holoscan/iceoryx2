@@ -629,6 +629,14 @@ impl crate::static_storage::StaticStorageBuilder<Storage> for Builder {
                 }
             };
 
+            #[cfg(unix)]
+            if metadata.number_of_links() == 0 {
+                fail!(from origin,
+                    with StaticStorageOpenError::InitializationNotYetFinalized,
+                    "{} because the static storage was removed after opening the file, try again.",
+                    msg);
+            }
+
             if metadata.permission() == INIT_PERMISSIONS {
                 if elapsed_time > timeout {
                     fail!(from origin,

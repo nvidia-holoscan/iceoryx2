@@ -49,6 +49,7 @@ impl core::error::Error for StaticStorageCreateError {}
 pub enum StaticStorageOpenError {
     DoesNotExist,
     Read,
+    /// The storage is still being initialized or was removed during open.
     InitializationNotYetFinalized,
     Interrupt,
     InsufficientPermissions,
